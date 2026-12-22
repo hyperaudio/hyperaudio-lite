@@ -664,17 +664,22 @@ const caption = function () {
         }
       };
 
-      // If the media's metadata has already loaded, 'loadedmetadata' will not
-      // fire again, so apply the captions now; otherwise apply on a single-use
-      // listener. This prevents a listener persisting with a stale captionsVtt
-      // closure and re-applying it when a different media subsequently loads.
       if (video.readyState >= 1 /* HAVE_METADATA */) {
         applyCaptions();
       } else {
-        video.addEventListener('loadedmetadata', function listener() {
-          applyCaptions();
-          video.removeEventListener('loadedmetadata', listener, true);
-        }, true);
+        // currentSrc can still be empty (or refer to the previous resource).
+        // Capture the requested source, including alternatives in <source> tags.
+        const mediaObject = video.srcObject;
+        const sources = video.src ? [video.src] :
+          Array.from(video.querySelectorAll(':scope > source[src]'), source => source.src);
+        if (!sources.length && video.currentSrc) sources.push(video.currentSrc);
+
+        video.addEventListener('loadedmetadata', function () {
+          // With no source at init, keep supporting attachment to the first load.
+          const sameMedia = mediaObject ? video.srcObject === mediaObject :
+            !sources.length || (!video.srcObject && sources.includes(video.currentSrc || video.src));
+          if (sameMedia) applyCaptions();
+        }, { capture: true, once: true });
       }
 
       if (video.textTracks !== undefined && video.textTracks[0] !== undefined) {
