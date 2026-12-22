@@ -546,3 +546,63 @@ test("together: the interview opening, as the pause allows", () => {
   const cues = parseVtt(apart.vtt);
   for (let i = 1; i < cues.length; i += 1) expect(cues[i].start >= cues[i - 1].stop).toBe(true);
 });
+
+describe("captions waiting for media metadata", () => {
+  function player(markup = "") {
+    buildTranscript([[0, 1000, "Alpha."]]);
+    document.body.insertAdjacentHTML("beforeend",
+      '<video id="player">' + markup + '<track id="player-vtt"></video>');
+    return document.getElementById("player");
+  }
+
+  function metadata(video, src) {
+    Object.defineProperty(video, "currentSrc", {
+      configurable: true, value: new URL(src, document.baseURI).href,
+    });
+    video.dispatchEvent(new Event("loadedmetadata"));
+  }
+
+  test.each(["src", "source"])("does not overwrite another video's captions (%s)", (kind) => {
+    const video = player(kind === "source" ? '<source src="/a.wav">' : "");
+    const source = kind === "source" ? video.querySelector("source") : video;
+    const track = video.querySelector("track");
+    source.src = "/a.wav";
+    caption().init("transcript", "player");
+
+    source.src = "/b.wav";
+    track.src = "/bravo.vtt";
+    metadata(video, "/b.wav");
+    expect(track.getAttribute("src")).toBe("/bravo.vtt");
+    // The obsolete callback is consumed, even on a mismatch.
+    source.src = "/a.wav";
+    metadata(video, "/a.wav");
+    expect(track.getAttribute("src")).toBe("/bravo.vtt");
+  });
+
+  test.each([
+    ["direct source", null],
+    ["browser-selected fallback", '<source src="/first.wav"><source src="/clip.wav">'],
+    ["source assigned after init", ""],
+  ])("still applies on first load: %s", (_, markup) => {
+    const video = player(markup || "");
+    if (markup === null) video.src = "/clip.wav";
+    caption().init("transcript", "player");
+    if (markup === "") video.src = "/clip.wav";
+    metadata(video, "/clip.wav");
+    expect(decodeURIComponent(video.querySelector("track").src)).toContain("Alpha.");
+  });
+
+  test("binds deferred captions to the media object, not an empty URL", () => {
+    const video = player();
+    video.srcObject = {};
+    caption().init("transcript", "player");
+    video.srcObject = {};
+    const track = video.querySelector("track");
+    track.src = "/bravo.vtt";
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(track.getAttribute("src")).toBe("/bravo.vtt");
+    caption().init("transcript", "player");
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(decodeURIComponent(track.src)).toContain("Alpha.");
+  });
+});
